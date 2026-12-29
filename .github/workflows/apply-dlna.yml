@@ -951,7 +951,7 @@ jobs:
           6YCB44CCPC9zdHJpbmc+CiAgICAgPGtleT5OU0FwcFRyYW5zcG9ydFNlY3VyaXR5PC9rZXk+CiAgICAgPGRpY3Q+CiAgICAgICAg
           IDxrZXk+TlNBbGxvd3NBcmJpdHJhcnlMb2Fkczwva2V5Pgo=
           EOF
-          base64 --decode dlna.patch.b64 > dlna.patch
+          base64 -D < dlna.patch.b64 > dlna.patch
           git apply --whitespace=nowarn dlna.patch
           rm -f dlna.patch.b64 dlna.patch
 
