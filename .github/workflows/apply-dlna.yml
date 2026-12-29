@@ -959,6 +959,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rm -f .github/workflows/build-ios-dlna.yml
           git add -A
           git diff --cached --quiet || git commit -m "Add DLNA output support to iOS player"
           git push origin HEAD:5.6
