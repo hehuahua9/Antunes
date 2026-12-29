@@ -15,8 +15,8 @@ concurrency:
 jobs:
   ios:
     # macos-26 队列在该账号下排不到机器（两次排队 15 分钟被取消），
-    # 改用 macos-15 并选它自带的 Xcode 26（项目 swift-tools 6.2 + iOS 26 API 需要）。
-    runs-on: macos-15
+    # macos-15 同样排不到；改用 macos-latest（该账号 TingBook 打包一直用它）并选 Xcode 26。
+    runs-on: macos-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
