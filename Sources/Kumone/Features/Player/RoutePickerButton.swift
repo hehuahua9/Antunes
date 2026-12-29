@@ -12,6 +12,17 @@ struct RoutePickerButton: View {
     /// White-on-glass (now-playing) vs. accent-aware (player bar).
     var tint: Color = .white.opacity(0.8)
     var background: Color = .white.opacity(0.1)
+    /// iOS 播放页传入：点开「音频输出」弹窗（原系统输出 + DLNA）。
+    /// 不传或 `systemOnly` 时保持原行为，直接打开系统路由弹窗
+    /// （更多菜单里的 AirPlay 项走这条）。
+    var player: PlayerService? = nil
+    var systemOnly = false
+
+    #if os(iOS)
+    @ObservedObject private var cast = DLNACastController.shared
+    @State private var showOutputSheet = false
+    @State private var systemRequest = 0
+    #endif
 
     var body: some View {
         #if os(macOS)
@@ -25,16 +36,58 @@ struct RoutePickerButton: View {
         // is iOS-only (it opens the system route sheet programmatically).
         OutputDevicePicker(
             diameter: diameter, glyphSize: glyphSize, tint: tint, background: background)
-        #else
-        RoutePickerRepresentable(
-            tint: PlatformColor(tint), glyphSize: glyphSize, request: request
-        )
-            .frame(width: diameter, height: diameter)
-            .background(background, in: Circle())
-            .help("AirPlay")
+        #elseif os(iOS)
+        if systemOnly || player == nil {
+            RoutePickerRepresentable(
+                tint: PlatformColor(tint), glyphSize: glyphSize, request: request
+            )
+                .frame(width: diameter, height: diameter)
+                .background(background, in: Circle())
+                .help("AirPlay")
+        } else if let player {
+            Button {
+                showOutputSheet = true
+            } label: {
+                Image(systemName: "airplayaudio")
+                    .font(.system(size: glyphSize, weight: .medium))
+                    .foregroundStyle(cast.isCasting ? Theme.accent : tint)
+                    .frame(width: diameter, height: diameter)
+                    .background(background, in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help("音频输出")
+            .accessibilityLabel("音频输出")
+            .background {
+                RoutePickerRepresentable(
+                    tint: .clear, glyphSize: 1, request: systemRequest
+                )
+                .frame(width: 1, height: 1)
+                .opacity(0.01)
+            }
+            .sheet(isPresented: $showOutputSheet) {
+                AudioOutputSheet(player: player) {
+                    systemRequest += 1
+                }
+            }
+        }
         #endif
     }
 }
+
+#if os(iOS)
+/// 隐藏的系统路由弹窗触发器：`request` 自增一次就打开一次原系统弹窗。
+/// Apple Music 风格播放页左下角的设备按钮用它保持原 AirPlay 入口。
+struct SystemRoutePickerTrigger: View {
+    var request: Int
+
+    var body: some View {
+        RoutePickerRepresentable(tint: .clear, glyphSize: 1, request: request)
+            .frame(width: 1, height: 1)
+            .opacity(0.01)
+    }
+}
+#endif
 
 #if os(iOS)
 private struct RoutePickerRepresentable: UIViewRepresentable {

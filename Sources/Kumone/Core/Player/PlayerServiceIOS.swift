@@ -104,6 +104,36 @@ final class PlayerService: ObservableObject {
         playbackStream = nil
     }
 
+    /// DLNA 投送用的当前歌曲源快照。和 `playbackStream` 分开记：已下载歌曲
+    /// 播放时 `playbackStream` 为 nil（防下载复用误判），但投送照样需要本地文件。
+    struct CastSource: Sendable {
+        let trackID: Int
+        let url: URL
+        var localFileURL: URL? = nil
+        var headers: [String: String] = [:]
+        var format: OfflineAudioFormat? = nil
+
+        var formatExtension: String {
+            if let format { return format.rawValue }
+            let ext = (localFileURL ?? url).pathExtension.lowercased()
+            return ext.isEmpty ? "mp3" : ext
+        }
+    }
+    private(set) var castSourceSnapshot: CastSource?
+
+    func castSource(for trackID: Int) -> CastSource? {
+        guard let castSourceSnapshot, castSourceSnapshot.trackID == trackID else { return nil }
+        return castSourceSnapshot
+    }
+
+    /// DLNA 投送中：本机静音续播（队列/歌词/后台保活照常），声音出在音箱。
+    var isDLNACasting = false {
+        didSet {
+            guard isDLNACasting != oldValue else { return }
+            applyOutputVolume(volume)
+        }
+    }
+
     private var playbackAccountID: Int?
     @Published private(set) var source: PlaySource = .none
     @Published private(set) var isPlaying = false {
@@ -317,9 +347,11 @@ final class PlayerService: ObservableObject {
     private var isFadingOut = false
 
     /// 当前输出音量（用户音量 × 淡入淡出系数）。两套播放器各自设置。
+    /// DLNA 投送期间本机一律静音，音量滑杆改控音箱（见 DLNACastController）。
     private func applyOutputVolume(_ value: Float) {
-        engine.volume = value
-        flacPlayer?.setVolume(value)
+        let effective = isDLNACasting ? 0 : value
+        engine.volume = effective
+        flacPlayer?.setVolume(effective)
     }
 
     /// 新歌起播：从 0 淡到用户音量，避免「砰」地一声直接满音量。
@@ -616,7 +648,7 @@ final class PlayerService: ObservableObject {
         engine.actionAtItemEnd = .pause
         engine.allowsExternalPlayback = false
         engine.isMuted = false
-        engine.volume = volume
+        engine.volume = isDLNACasting ? 0 : volume
         attachPlaybackClock()
         ensureAudioSessionActive()
         if wasPlaying, let track = currentTrack {
@@ -2346,6 +2378,8 @@ final class PlayerService: ObservableObject {
         } else {
             playbackStream = nil
         }
+        castSourceSnapshot = CastSource(trackID: track.id, url: localURL,
+                                        localFileURL: localURL, format: .flac)
         engine.pause()
         engine.replaceCurrentItem(with: nil)
         #if os(iOS)
@@ -2375,7 +2409,7 @@ final class PlayerService: ObservableObject {
                 self.endBackgroundTransitionTask()
                 self.systemSession?.updateElapsed(self.livePlaybackTime, rate: self.isPlaying ? 1 : 0)
             }
-            player.setVolume(volume)
+            player.setVolume(isDLNACasting ? 0 : volume)
             try player.load(url: localURL, startAt: resumeAt, autoplay: isPlaying && !awaitingPair)
             flacPlayer = player
 
@@ -2432,6 +2466,7 @@ final class PlayerService: ObservableObject {
                                             format: .flac,
                                             isCustomSource: isCustomSource || customSourcePlatform != nil)
         }
+        castSourceSnapshot = CastSource(trackID: track.id, url: remote, format: .flac)
         let cacheURL = FLACFileStore.cacheURL(platform: platform, trackID: resolvedTrackID ?? track.id, quality: quality)
         #if os(iOS)
         mixAnalysisURL = FileManager.default.fileExists(atPath: cacheURL.path) ? cacheURL : remote
@@ -2483,7 +2518,7 @@ final class PlayerService: ObservableObject {
                 if self.resolveGeneration == generation { self.handleUnplayable(track) }
             }
         }
-        player.setVolume(volume)
+        player.setVolume(isDLNACasting ? 0 : volume)
         flacPlayer = player
 
         if let ms = durationMS, ms > 0 {
@@ -2665,6 +2700,13 @@ final class PlayerService: ObservableObject {
         } else {
             playbackStream = nil
         }
+        // 投送源单独记：已下载歌曲（offlineLease）也要能推给音箱。
+        castSourceSnapshot = CastSource(
+            trackID: track.id,
+            url: remoteURL ?? asset.url,
+            localFileURL: asset.url.isFileURL ? asset.url : nil,
+            format: formatHint ?? OfflineAudioFormat(
+                rawValue: (remoteURL ?? asset.url).pathExtension.lowercased()))
 
         stopFLAC()
         stopObservingItem()
@@ -2704,7 +2746,7 @@ final class PlayerService: ObservableObject {
             matchCurrentUSBRate()
             #endif
             engine.isMuted = false
-            if engine.volume < 0.01 && volume > 0 { engine.volume = volume }
+            if !isDLNACasting && engine.volume < 0.01 && volume > 0 { engine.volume = volume }
             engine.play()
             scrobbleStartIfNeeded()
         } else {
@@ -4250,6 +4292,14 @@ private extension PlayerService {
         } else {
             playbackStream = nil
         }
+        if let castURL = deck.lease?.url ?? deck.url {
+            castSourceSnapshot = CastSource(
+                trackID: track.id,
+                url: castURL,
+                localFileURL: castURL.isFileURL ? castURL : nil,
+                format: deck.isFLAC ? .flac
+                    : OfflineAudioFormat(rawValue: castURL.pathExtension.lowercased()))
+        }
 
         let outgoingTimeObserver = timeObserver
         timeObserver = nil
@@ -4294,7 +4344,7 @@ private extension PlayerService {
             bindPlayingFormat(incomingFLAC)
             matchCurrentUSBRate()
             incomingFLAC.attachSpectrumFlow()
-            incomingFLAC.setVolume(volume)
+            incomingFLAC.setVolume(isDLNACasting ? 0 : volume)
             if !incomingFLAC.isPlaying { incomingFLAC.play() }
             if incomingFLAC.duration > 0 {
                 duration = incomingFLAC.duration
@@ -4317,7 +4367,7 @@ private extension PlayerService {
             if let item = engine.currentItem {
                 observeItem(item, track: track, generation: generation, remoteURL: deck.url?.isFileURL == false ? deck.url : nil, durationMS: nil)
             }
-            if abs(engine.volume - volume) > 0.001 { engine.volume = volume }
+            engine.volume = isDLNACasting ? 0 : volume
             if engine.timeControlStatus != .playing {
                 engine.playImmediately(atRate: 1)
             } else if abs(engine.rate - 1) > 0.001 {

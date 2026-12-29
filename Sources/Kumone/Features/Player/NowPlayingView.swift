@@ -1437,7 +1437,7 @@ struct NowPlayingView: View {
             .accessibilityLabel("下一首")
             .frame(maxWidth: .infinity)
 
-            RoutePickerButton(diameter: 40, glyphSize: 15)
+            RoutePickerButton(diameter: 40, glyphSize: 15, player: player)
                 .frame(maxWidth: .infinity)
 
             #if os(iOS)
@@ -3500,7 +3500,7 @@ private struct MinimalTrackInfoRow: View {
             .background {
                 RoutePickerButton(
                     diameter: 1, glyphSize: 1, request: airPlayRequest,
-                    tint: .clear, background: .clear
+                    tint: .clear, background: .clear, systemOnly: true
                 )
                 .opacity(0.01)
             }
@@ -3598,7 +3598,7 @@ private struct MinimalTrackInfoRow: View {
         .background {
             RoutePickerButton(
                 diameter: 1, glyphSize: 1, request: airPlayRequest,
-                tint: .clear, background: .clear
+                tint: .clear, background: .clear, systemOnly: true
             )
             .opacity(0.01)
         }

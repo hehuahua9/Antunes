@@ -791,7 +791,7 @@ struct AppleMusicNowPlayingView: View {
                 panelToggleButton(icon: "list.bullet", label: "待播清单", selected: panel.wrappedValue == .queue, landscape: true) {
                     panel.wrappedValue = panel.wrappedValue == .queue ? .lyrics : .queue
                 }
-                RoutePickerButton(diameter: 40, glyphSize: 16, tint: backdropInk.opacity(0.82), background: .clear)
+                RoutePickerButton(diameter: 40, glyphSize: 16, tint: backdropInk.opacity(0.82), background: .clear, player: player)
                     .frame(width: 44, height: 44)
             }
         } lyrics: { _ in
@@ -1245,20 +1245,28 @@ private struct AppleMusicPlaybackDeviceButton: View {
     var controlWidth: CGFloat = 44
     var controlHeight: CGFloat = 44
 
+    @EnvironmentObject private var player: PlayerService
+    @ObservedObject private var cast = DLNACastController.shared
     @State private var deviceName = ""
     @State private var deviceSymbol = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+    @State private var showOutputSheet = false
+    @State private var systemRequest = 0
     #if targetEnvironment(simulator)
     @State private var showsSimulatorNotice = false
     #endif
 
+    /// DLNA 投送中左下角显示音箱名，其余时候保持原来的系统输出设备名。
+    private var displayName: String { cast.activeDevice?.name ?? deviceName }
+    private var displaySymbol: String { cast.isCasting ? "hifispeaker" : deviceSymbol }
+
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: deviceSymbol)
+            Image(systemName: displaySymbol)
                 .frame(width: min(24, controlWidth))
                 .font(.system(size: iconSize, weight: .medium))
                 .offset(x: showsName ? 0 : 4)
             if showsName {
-                Text(deviceName)
+                Text(displayName)
                     .font(.system(size: 13, weight: .medium))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -1276,14 +1284,30 @@ private struct AppleMusicPlaybackDeviceButton: View {
                 Color.clear.contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("隔空播放，当前设备：\(deviceName)")
+            .accessibilityLabel("音频输出，当前设备：\(displayName)")
             .alert("播放设备", isPresented: $showsSimulatorNotice) {
                 Button("好", role: .cancel) {}
             } message: {
                 Text("当前为 iOS 模拟器，声音通过 Mac 输出。请在 Mac 的声音设置中切换输出设备；AirPlay 和蓝牙设备选择需在 iPhone 或 iPad 真机上使用。")
             }
             #else
-            PublicAirPlayHitOverlay(accessibilityName: "隔空播放，当前设备：\(deviceName)")
+            // 原位置、原样子，点开「音频输出」弹窗：第一行是原系统
+            // 输出 / AirPlay，下面是 DLNA 设备。
+            Button {
+                showOutputSheet = true
+            } label: {
+                Color.clear.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("音频输出，当前设备：\(displayName)")
+            .background {
+                SystemRoutePickerTrigger(request: systemRequest)
+            }
+            .sheet(isPresented: $showOutputSheet) {
+                AudioOutputSheet(player: player) {
+                    systemRequest += 1
+                }
+            }
             #endif
         }
         .onAppear(perform: updateDeviceName)
@@ -1333,23 +1357,6 @@ private struct AppleMusicPlaybackDeviceButton: View {
         }
     }
 
-    private struct PublicAirPlayHitOverlay: UIViewRepresentable {
-        let accessibilityName: String
-
-        func makeUIView(context: Context) -> AVRoutePickerView {
-            let picker = AVRoutePickerView()
-            picker.backgroundColor = .clear
-            picker.tintColor = .clear
-            picker.activeTintColor = .clear
-            picker.prioritizesVideoDevices = false
-            picker.accessibilityLabel = accessibilityName
-            return picker
-        }
-
-        func updateUIView(_ uiView: AVRoutePickerView, context: Context) {
-            uiView.accessibilityLabel = accessibilityName
-        }
-    }
 }
 
 private struct AppleMusicSystemVolumeSlider: View {
