@@ -1,10 +1,12 @@
 import AVKit
 import SwiftUI
 
-/// System AirPlay / output-route picker (`AVRoutePickerView`), styled to sit
-/// among the transport controls. Because playback is audio-only (AVPlayer with
-/// no video track), selecting a route sends audio to the device — it does not
-/// mirror the screen.
+/// Output-route picker styled to sit among the transport controls. On iOS the
+/// visible button opens an output sheet that keeps the system AirPlay /
+/// Bluetooth picker (`AVRoutePickerView`) and adds LAN DLNA renderers; hidden
+/// programmatic triggers (`request > 0`) stay on the native picker untouched.
+/// Because playback is audio-only (AVPlayer with no video track), selecting a
+/// route sends audio to the device — it does not mirror the screen.
 struct RoutePickerButton: View {
     var diameter: CGFloat = 40
     var glyphSize: CGFloat = 15
@@ -12,6 +14,11 @@ struct RoutePickerButton: View {
     /// White-on-glass (now-playing) vs. accent-aware (player bar).
     var tint: Color = .white.opacity(0.8)
     var background: Color = .white.opacity(0.1)
+
+    #if os(iOS)
+    @ObservedObject private var dlna = DLNAManager.shared
+    @State private var showOutputSheet = false
+    #endif
 
     var body: some View {
         #if os(macOS)
@@ -26,12 +33,34 @@ struct RoutePickerButton: View {
         OutputDevicePicker(
             diameter: diameter, glyphSize: glyphSize, tint: tint, background: background)
         #else
-        RoutePickerRepresentable(
-            tint: PlatformColor(tint), glyphSize: glyphSize, request: request
-        )
-            .frame(width: diameter, height: diameter)
-            .background(background, in: Circle())
-            .help("AirPlay")
+        if request == 0 && diameter >= 20 {
+            // 可见的输出按钮：保持原有图标和尺寸，点开音频输出面板
+            // （系统 AirPlay 入口 + 局域网 DLNA 设备）
+            Button {
+                showOutputSheet = true
+            } label: {
+                Image(systemName: "airplayaudio")
+                    .font(.system(size: glyphSize, weight: .medium))
+                    .foregroundStyle(dlna.connectedDevice != nil ? Theme.accent : tint)
+                    .frame(width: diameter, height: diameter)
+                    .background(background, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help("音频输出")
+            .accessibilityLabel("音频输出")
+            .accessibilityValue(dlna.connectedDevice?.name ?? "")
+            .sheet(isPresented: $showOutputSheet) {
+                AudioOutputSheet(dlna: dlna, dismiss: { showOutputSheet = false })
+            }
+        } else {
+            // 更多菜单里的隐藏触发按钮：原样保留系统 AVRoutePickerView
+            RoutePickerRepresentable(
+                tint: PlatformColor(tint), glyphSize: glyphSize, request: request
+            )
+                .frame(width: diameter, height: diameter)
+                .background(background, in: Circle())
+                .help("AirPlay")
+        }
         #endif
     }
 }

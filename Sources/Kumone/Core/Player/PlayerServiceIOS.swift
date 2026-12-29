@@ -7,6 +7,26 @@ import OSLog
 import UIKit
 #endif
 
+#if os(iOS)
+/// DLNA 外部输出期间拦截本机 AVPlayer 的 play()，避免队列/状态继续走时手机同时出声。
+/// externalOutputActive 为 false 时与原生 AVPlayer 行为完全一致。
+final class MuteAwarePlayer: AVPlayer {
+    static var externalOutputActive = false
+
+    override func play() {
+        guard !Self.externalOutputActive else {
+            isMuted = true
+            return
+        }
+        super.play()
+    }
+}
+
+private func makePlaybackEngine() -> AVPlayer { MuteAwarePlayer() }
+#else
+private func makePlaybackEngine() -> AVPlayer { AVPlayer() }
+#endif
+
 @MainActor
 final class PlayerService: ObservableObject {
     static let primary = PlayerService(second: false)
@@ -90,7 +110,7 @@ final class PlayerService: ObservableObject {
         var format: OfflineAudioFormat? = nil
         var isCustomSource: Bool = false
     }
-    private(set) var playbackStream: PlaybackStream?
+    @Published private(set) var playbackStream: PlaybackStream?
 
     /// 只有正在播的这一首才算数；换了歌自然失效。
     func playbackStream(for trackID: Int) -> PlaybackStream? {
@@ -236,7 +256,7 @@ final class PlayerService: ObservableObject {
 
     // MARK: - Engine
 
-    private var engine = AVPlayer()
+    private var engine = makePlaybackEngine()
 
     private func attachPlaybackClock() {
         let observed = engine
@@ -245,6 +265,10 @@ final class PlayerService: ObservableObject {
         ) { [weak self, weak observed] time in
             MainActor.assumeIsolated {
                 guard let self, self.engine === observed, !self.isScrubbing else { return }
+                #if os(iOS)
+                // DLNA 投送时进度由外部渲染器同步，不让本机时钟把进度拽回去
+                guard !MuteAwarePlayer.externalOutputActive else { return }
+                #endif
                 // FLAC 分支有自己的时钟；AVPlayer 没有 currentItem 时 time 会停在旧值，
                 // 两个时钟同时写 progress 就是「进度条在两首歌之间闪」。
                 guard self.flacPlayer == nil else { return }
@@ -612,7 +636,7 @@ final class PlayerService: ObservableObject {
             engine.removeTimeObserver(timeObserver)
             self.timeObserver = nil
         }
-        engine = AVPlayer()
+        engine = makePlaybackEngine()
         engine.actionAtItemEnd = .pause
         engine.allowsExternalPlayback = false
         engine.isMuted = false
@@ -781,6 +805,26 @@ final class PlayerService: ObservableObject {
     func pause() {
         pausePlayback(keepingStationDisplay: false)
     }
+
+    #if os(iOS)
+    /// 从 DLNA 外部输出切回本机时，对齐进度并按需恢复本机播放。
+    func resumeLocalPlayback(at position: TimeInterval) {
+        let seconds = max(0, position)
+        progress = seconds
+        updateLyricsCursor(at: seconds)
+        #if os(iOS)
+        systemSession?.updateElapsed(seconds, rate: isPlaying ? 1 : 0)
+        #endif
+        guard let item = engine.currentItem else { return }
+        engine.seek(to: CMTime(seconds: seconds, preferredTimescale: 600),
+                    toleranceBefore: .zero, toleranceAfter: .zero)
+        if isPlaying, flacPlayer == nil { engine.play() }
+        if let flacPlayer, isPlaying {
+            flacPlayer.seek(to: seconds)
+            flacPlayer.play()
+        }
+    }
+    #endif
 
     private func pausePlayback(keepingStationDisplay: Bool) {
         awaitingPair = false
@@ -4255,7 +4299,7 @@ private extension PlayerService {
         timeObserver = nil
         if let incomingFLAC = deck.flac {
             deck.flac = nil
-            engine = AVPlayer()
+            engine = makePlaybackEngine()
             attachPlaybackClock()
             incomingFLAC.onEnded = { [weak self] in self?.handleItemEnded() }
             incomingFLAC.onReadyToPlay = { [weak self] in
